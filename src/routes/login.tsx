@@ -42,7 +42,7 @@ function LoginPage() {
       setLoggedIn(true);
       setLoggedEmail(data.session.user.email ?? null);
     })();
-  }, []);
+  }, [navigate]);
 
 
   async function handleGoogleSignIn() {
