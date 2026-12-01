@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, RotateCcw, Users, FileText, Clock, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, RotateCcw, Users, FileText, Clock, Zap, Mail } from "lucide-react";
 import { ASSESSMENT, DIMENSIONS, SCALE, getVisibleQuestions, scoreByDimension } from "@/lib/assessment/questions";
 import { persistCompletedAssessment } from "@/lib/assessment/persistence";
 import { getOffer, formatBRL } from "@/lib/offers";
@@ -30,6 +30,11 @@ function Avaliacao() {
   const [session, setSession] = useState<Session | null>(null);
   const [started, setStarted] = useState(false);
   const [hasSaved, setHasSaved] = useState(false);
+  const [leadEmail, setLeadEmail] = useState("");
+  const [marketingConsent, setMarketingConsent] = useState(false);
+  const [leadError, setLeadError] = useState("");
+  const [leadSaved, setLeadSaved] = useState(false);
+  const [leadSaving, setLeadSaving] = useState(false);
   const [isAdminSimulation, setIsAdminSimulation] = useState(false);
   const [adminChecked, setAdminChecked] = useState(false);
 
@@ -80,9 +85,37 @@ function Avaliacao() {
     if (session && adminChecked) localStorage.setItem(isAdminSimulation ? ADMIN_KEY : KEY, JSON.stringify(session));
   }, [session]);
 
-  const begin = (fresh: boolean) => {
-    // A avaliação começa sem cadastro. A sessão é mantida localmente e,
-    // ao concluir, a persistência cria/usa uma sessão anônima do Supabase.
+  const begin = async (fresh: boolean) => {
+    setLeadError("");
+    const email = leadEmail.trim().toLowerCase();
+
+    if (!isAdminSimulation && email && !/^\\S+@\\S+\\.\\S+$/.test(email)) {
+      setLeadError("Digite um e-mail válido ou deixe o campo em branco.");
+      return;
+    }
+
+    // O e-mail é opcional. Só registramos em marketing_leads quando há
+    // consentimento explícito para receber comunicações.
+    if (!isAdminSimulation && email && marketingConsent && supabase) {
+      setLeadSaving(true);
+      try {
+        const { error } = await supabase.from("marketing_leads").insert({
+          email,
+          marketing_consent: true,
+          source: "assessment",
+        });
+        // Um e-mail já cadastrado também é considerado sucesso.
+        if (error && error.code !== "23505") throw error;
+        setLeadSaved(true);
+      } catch (error) {
+        console.error("MARKETING_LEAD_SAVE_FAILED", error);
+        setLeadError("Não foi possível registrar o e-mail agora. Você pode continuar a avaliação normalmente.");
+      } finally {
+        setLeadSaving(false);
+      }
+    }
+
+    // A avaliação nunca fica bloqueada por cadastro ou falha de marketing.
     if (fresh || !session) {
       setSession({ answers: {}, index: 0, startedAt: new Date().toISOString() });
     }
@@ -152,19 +185,52 @@ function Avaliacao() {
           Você pode começar sem criar conta ou informar seu e-mail. Ao final, terá a opção de desbloquear seu relatório.
         </div>
 
+        <div className="mx-auto mt-7 max-w-md rounded-3xl border border-border bg-card p-5 text-left shadow-soft">
+          <div className="flex gap-3">
+            <Mail className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+            <div>
+              <p className="font-semibold text-ink">Quer receber novidades da NeuroSpectro?</p>
+              <p className="mt-1 text-sm leading-5 text-muted-foreground">Deixe seu e-mail se desejar. O preenchimento é opcional e não impede o início da avaliação.</p>
+            </div>
+          </div>
+          <input
+            id="assessment-email"
+            type="email"
+            inputMode="email"
+            autoComplete="email"
+            value={leadEmail}
+            onChange={(event) => { setLeadEmail(event.target.value); setLeadError(""); setLeadSaved(false); }}
+            placeholder="seu@email.com (opcional)"
+            aria-label="E-mail opcional"
+            className="mt-4 w-full rounded-xl border border-border bg-background px-4 py-3 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/15"
+          />
+          <label className="mt-3 flex cursor-pointer gap-3 text-sm text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={marketingConsent}
+              onChange={(event) => { setMarketingConsent(event.target.checked); setLeadError(""); setLeadSaved(false); }}
+              className="mt-0.5 h-4 w-4 accent-primary"
+            />
+            <span>Autorizo receber conteúdos, novidades e ofertas da NeuroSpectro. Posso cancelar quando quiser.</span>
+          </label>
+          <p className="mt-2 text-xs leading-5 text-muted-foreground">O e-mail só será registrado para comunicações quando você marcar essa autorização.</p>
+          {leadError && <p className="mt-3 text-xs font-medium text-destructive">{leadError}</p>}
+          {leadSaved && <p className="mt-3 text-xs font-medium text-primary">E-mail registrado. Você já pode iniciar.</p>}
+        </div>
+
         <div className="mt-8 flex flex-col items-center gap-3">
           {hasSaved ? (
             <>
-              <button onClick={() => void begin(false)}  className="rounded-full bg-primary px-8 py-3 font-medium text-primary-foreground shadow-soft">
+              <button onClick={() => void begin(false)} disabled={leadSaving} className="rounded-full bg-primary px-8 py-3 font-medium text-primary-foreground shadow-soft">
                 Continuar minha jornada ({count}/{questions.length})
               </button>
-              <button onClick={() => void begin(true)} className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
+              <button onClick={() => void begin(true)} disabled={leadSaving} className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
                 <RotateCcw className="h-4 w-4" /> Recomeçar do zero
               </button>
             </>
           ) : (
-            <button onClick={() => void begin(true)} className="rounded-full bg-primary px-8 py-3 font-medium text-primary-foreground shadow-soft">
-              Quero descobrir mais
+            <button onClick={() => void begin(true)} disabled={leadSaving} className="rounded-full bg-primary px-8 py-3 font-medium text-primary-foreground shadow-soft">
+              {leadSaving ? "Registrando..." : "Quero descobrir mais"}
             </button>
           )}
         </div>
