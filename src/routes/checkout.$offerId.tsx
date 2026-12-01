@@ -108,6 +108,8 @@ function Checkout() {
   const { offerId } = Route.useParams();
   const navigate = useNavigate();
   const offer = getOffer(offerId);
+  const isPreviewEnvironment =
+    typeof window !== "undefined" && window.location.hostname.endsWith(".workers.dev");
   const brickRef = useRef<{ unmount: () => void } | null>(null);
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
@@ -119,6 +121,10 @@ function Checkout() {
   const [pixProcessing, setPixProcessing] = useState(false);
 
   const generatePix = async () => {
+    if (isPreviewEnvironment) {
+      setError("O checkout está desativado no ambiente de prévia. Nenhum pagamento real será iniciado.");
+      return;
+    }
     const email = pixEmail.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       setPixEmailStatus("Digite um e-mail válido para gerar o Pix.");
@@ -180,6 +186,10 @@ function Checkout() {
     let cancelled = false;
 
     const mountBrick = async () => {
+      if (isPreviewEnvironment) {
+        setLoading(false);
+        return;
+      }
       try {
         const publicKey = MERCADOPAGO_PUBLIC_KEY;
         if (!publicKey) throw new Error("O Mercado Pago ainda não está configurado no ambiente.");
@@ -252,6 +262,9 @@ function Checkout() {
               setProcessing(true);
 
               try {
+                if (isPreviewEnvironment) {
+                  throw new Error("O checkout está desativado no ambiente de prévia. Nenhum pagamento real será iniciado.");
+                }
                 if (!supabase) throw new Error("O serviço de autenticação não está configurado.");
                 let { data: current } = await supabase.auth.getSession();
                 let token = current.session?.access_token;
@@ -373,7 +386,7 @@ function Checkout() {
       brickRef.current?.unmount();
       brickRef.current = null;
     };
-  }, [offer?.id, offer?.totalCents, navigate]);
+  }, [offer?.id, offer?.totalCents, navigate, isPreviewEnvironment]);
 
   if (!offer) {
     return (
@@ -406,6 +419,13 @@ function Checkout() {
             </div>
           )}
 
+          {isPreviewEnvironment ? (
+            <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6 text-amber-900">
+              <p className="font-semibold">Checkout desativado neste ambiente de prévia</p>
+              <p className="mt-1">O login e a navegação podem ser testados aqui, mas Pix e cartão não serão carregados nem enviados ao Mercado Pago. Nenhuma cobrança real será criada.</p>
+            </div>
+          ) : (
+            <>
           <div className="mt-4 sm:mt-6">
             <p className="text-sm font-semibold text-ink">Pix</p>
             <p className="mt-1 text-xs text-muted-foreground">Informe seu e-mail e gere o Pix para pagar agora, sem esperar um e-mail posterior.</p>
@@ -463,6 +483,8 @@ function Checkout() {
             )}
             <div id="paymentBrick_container" />
           </div>
+            </>
+          )}
 
           {processing && (
             <div className="mt-4 flex items-center justify-center gap-2 text-sm text-muted-foreground">
