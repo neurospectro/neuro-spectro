@@ -23,7 +23,7 @@ export const Route = createFileRoute("/avaliacao")({
 
 const KEY = `ns-session-${ASSESSMENT.assessment_id}-${ASSESSMENT.version}`;
 const ADMIN_KEY = `ns-admin-session-${ASSESSMENT.assessment_id}-${ASSESSMENT.version}`;
-type Session = { answers: Record<string, number>; index: number; startedAt: string; finishedAt?: string | undefined };
+type Session = { answers: Record<string, number>; index: number; startedAt: string; finishedAt?: string | undefined; persistenceId?: string };
 
 function Avaliacao() {
   const questions = useMemo(() => getVisibleQuestions(), []);
@@ -37,6 +37,9 @@ function Avaliacao() {
   const [leadSaving, setLeadSaving] = useState(false);
   const [isAdminSimulation, setIsAdminSimulation] = useState(false);
   const [adminChecked, setAdminChecked] = useState(false);
+  const [persistenceStatus, setPersistenceStatus] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  const [persistenceMessage, setPersistenceMessage] = useState("");
+  const persistencePromise = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -84,6 +87,63 @@ function Avaliacao() {
   useEffect(() => {
     if (session && adminChecked) localStorage.setItem(isAdminSimulation ? ADMIN_KEY : KEY, JSON.stringify(session));
   }, [session]);
+
+  const saveCompletedSession = (completed: Session): Promise<void> => {
+    if (persistencePromise.current) return persistencePromise.current;
+
+    const persistenceId = completed.persistenceId ?? crypto.randomUUID();
+    const normalized = { ...completed, persistenceId };
+    setSession(normalized);
+    setPersistenceStatus("saving");
+    setPersistenceMessage("");
+
+    const task = (async () => {
+      try {
+        const savedSessionId = await persistCompletedAssessment({
+          session: {
+            answers: normalized.answers,
+            startedAt: normalized.startedAt,
+            finishedAt: normalized.finishedAt,
+            persistenceId,
+          },
+          assessmentId: ASSESSMENT.assessment_id,
+          assessmentVersion: ASSESSMENT.version,
+          questions,
+          scores: scoreByDimension(normalized.answers),
+          isAdminTest: isAdminSimulation,
+        });
+
+        if (!savedSessionId) {
+          throw new Error("O serviço de armazenamento não confirmou a gravação.");
+        }
+        setPersistenceStatus("saved");
+      } catch (error) {
+        console.error("ASSESSMENT_PERSIST_FAILED", error);
+        setPersistenceStatus("failed");
+        setPersistenceMessage(
+          "Não foi possível confirmar o salvamento da avaliação. Tente novamente antes de seguir para o pagamento; assim mantemos o resultado vinculado à sua compra.",
+        );
+        try {
+          localStorage.setItem(
+            "ns-persist-failed",
+            JSON.stringify({ at: new Date().toISOString(), message: String(error instanceof Error ? error.message : error) }),
+          );
+        } catch {
+          /* storage unavailable */
+        }
+      } finally {
+        persistencePromise.current = null;
+      }
+    })();
+
+    persistencePromise.current = task;
+    return task;
+  };
+
+  useEffect(() => {
+    if (!started || !session?.finishedAt || persistenceStatus !== "idle") return;
+    void saveCompletedSession(session);
+  }, [started, session?.finishedAt, session?.persistenceId, persistenceStatus]);
 
   const begin = async (fresh: boolean) => {
     setLeadError("");
@@ -243,7 +303,14 @@ function Avaliacao() {
       <Done
         session={session}
         isAdminSimulation={isAdminSimulation}
-        onReview={() => setSession({ ...session, finishedAt: undefined, index: 0 })}
+        persistenceStatus={persistenceStatus}
+        persistenceMessage={persistenceMessage}
+        onRetryPersistence={() => void saveCompletedSession(session)}
+        onReview={() => {
+          setPersistenceStatus("idle");
+          setPersistenceMessage("");
+          setSession({ ...session, finishedAt: undefined, index: 0 });
+        }}
       />
     );
   }
@@ -280,24 +347,9 @@ function Avaliacao() {
   };
   const finish = () => {
     const finishedAt = new Date().toISOString();
-    const completed = { ...session, finishedAt };
-    setSession(completed);
-    void persistCompletedAssessment({
-      session: completed,
-      assessmentId: ASSESSMENT.assessment_id,
-      assessmentVersion: ASSESSMENT.version,
-      questions,
-      scores: scoreByDimension(completed.answers),
-      isAdminTest: isAdminSimulation,
-    }).catch((error) => {
-      // Local session stays the source for the anonymous flow; record the failure so it is detectable.
-      console.error("ASSESSMENT_PERSIST_FAILED", error);
-      try {
-        localStorage.setItem("ns-persist-failed", JSON.stringify({ at: new Date().toISOString(), message: String(error?.message ?? error) }));
-      } catch {
-        /* storage unavailable */
-      }
-    });
+    setSession({ ...session, finishedAt, persistenceId: session.persistenceId ?? crypto.randomUUID() });
+    setPersistenceStatus("idle");
+    setPersistenceMessage("");
   };
 
   return (
@@ -364,7 +416,21 @@ function Avaliacao() {
   );
 }
 
-function Done({ session, isAdminSimulation = false, onReview }: { session: Session; isAdminSimulation?: boolean; onReview: () => void }) {
+function Done({
+  session,
+  isAdminSimulation = false,
+  persistenceStatus = "idle",
+  persistenceMessage = "",
+  onRetryPersistence,
+  onReview,
+}: {
+  session: Session;
+  isAdminSimulation?: boolean;
+  persistenceStatus?: "idle" | "saving" | "saved" | "failed";
+  persistenceMessage?: string;
+  onRetryPersistence?: () => void;
+  onReview: () => void;
+}) {
   const scores = scoreByDimension(session.answers);
   const mins = Math.max(1, Math.round((new Date(session.finishedAt!).getTime() - new Date(session.startedAt).getTime()) / 60000));
   return (
@@ -385,8 +451,30 @@ function Done({ session, isAdminSimulation = false, onReview }: { session: Sessi
 
       {isAdminSimulation ? (
         <AdminFullReport scores={scores} session={session} />
-      ) : (
+      ) : persistenceStatus === "saved" ? (
         <ReportOffer session={session} />
+      ) : (
+        <div className="mx-auto mt-7 max-w-md rounded-2xl border border-border bg-card p-5 text-left">
+          <p className="font-semibold text-ink">
+            {persistenceStatus === "saving" || persistenceStatus === "idle"
+              ? "Salvando sua avaliação"
+              : "Precisamos confirmar o salvamento"}
+          </p>
+          <p className="mt-2 text-sm leading-6 text-muted-foreground">
+            {persistenceStatus === "failed"
+              ? persistenceMessage || "Não foi possível salvar sua avaliação. Tente novamente."
+              : "Estamos registrando suas respostas para manter o relatório vinculado à mesma sessão usada no pagamento."}
+          </p>
+          {persistenceStatus === "failed" && onRetryPersistence && (
+            <button
+              type="button"
+              onClick={onRetryPersistence}
+              className="mt-4 w-full rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground"
+            >
+              Tentar salvar novamente
+            </button>
+          )}
+        </div>
       )}
 
       <button onClick={onReview} className="mt-6 rounded-full border border-border px-6 py-3 text-sm font-medium hover:bg-secondary">Revisar respostas</button>
