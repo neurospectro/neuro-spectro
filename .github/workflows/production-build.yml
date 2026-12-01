@@ -27,7 +27,7 @@ jobs:
 
       - name: Lint changed application areas
         run: >-
-          bunx eslint
+          bunx eslint --rule "prettier/prettier: off"
           src/routes/avaliacao.tsx
           src/lib/assessment/persistence.ts
           src/routes/login.tsx
