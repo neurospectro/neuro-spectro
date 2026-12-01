@@ -86,7 +86,7 @@ function Avaliacao() {
 
   useEffect(() => {
     if (session && adminChecked) localStorage.setItem(isAdminSimulation ? ADMIN_KEY : KEY, JSON.stringify(session));
-  }, [session]);
+  }, [session, adminChecked, isAdminSimulation]);
 
   const saveCompletedSession = useCallback((completed: Session): Promise<void> => {
     if (persistencePromise.current) return persistencePromise.current;
@@ -143,7 +143,7 @@ function Avaliacao() {
   useEffect(() => {
     if (!started || !session?.finishedAt || persistenceStatus !== "idle") return;
     void saveCompletedSession(session);
-  }, [started, session?.finishedAt, session?.persistenceId, persistenceStatus, saveCompletedSession]);
+  }, [started, session, persistenceStatus, saveCompletedSession]);
 
   const begin = async (fresh: boolean) => {
     setLeadError("");
