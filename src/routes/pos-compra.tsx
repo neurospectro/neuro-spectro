@@ -15,12 +15,24 @@ function PostPurchasePage() {
 
   useEffect(() => {
     if (!supabase) return;
-    void supabase.auth.getSession().then(({ data }) => {
+    void (async () => {
+      const { data } = await supabase.auth.getSession();
       const user = data.session?.user;
-      if (user && !user.is_anonymous && user.identities?.some((identity) => identity.provider === "google")) {
-        setGoogleConnected(true);
+      if (!user || user.is_anonymous || !user.identities?.some((identity) => identity.provider === "google")) {
+        return;
       }
-    });
+
+      const { data: access, error: accessError } = await supabase.rpc("has_paid_access");
+      if (accessError) {
+        setGoogleMessage("Sua conta Google foi conectada, mas ainda não foi possível confirmar o acesso. Atualize esta página em instantes.");
+        return;
+      }
+      if (access) {
+        setGoogleConnected(true);
+      } else {
+        setGoogleMessage("Sua conta Google está conectada. O acesso será liberado assim que o pagamento for confirmado.");
+      }
+    })();
   }, []);
 
   async function handleGoogleSignIn() {
