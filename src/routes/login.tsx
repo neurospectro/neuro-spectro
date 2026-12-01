@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Eye, EyeOff, Mail, LockKeyhole, ShieldCheck, ArrowLeft, LogOut } from "lucide-react";
-import { continueWithGoogle } from "@/lib/auth/google";
+import { continueWithGoogle, getGoogleAuthErrorMessage } from "@/lib/auth/google";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 
 export const Route = createFileRoute("/login")({
@@ -30,6 +30,15 @@ function LoginPage() {
         await navigate({ to: "/admin", replace: true });
         return;
       }
+
+      // OAuth callbacks must obey the same purchase gate as password login.
+      const { data: access } = await supabase.rpc("has_paid_access");
+      if (!access) {
+        await supabase.auth.signOut();
+        setMessage("Sua conta ainda não possui uma compra confirmada. O acesso é liberado após o pagamento.");
+        return;
+      }
+
       setLoggedIn(true);
       setLoggedEmail(data.session.user.email ?? null);
     })();
@@ -49,7 +58,7 @@ function LoginPage() {
       }
     } catch (error) {
       console.error("GOOGLE_AUTH_FAILED", error);
-      setMessage("Não foi possível continuar com o Google. Verifique se o provedor Google está habilitado e tente novamente.");
+      setMessage(getGoogleAuthErrorMessage(error));
     } finally {
       setLoading(false);
     }
