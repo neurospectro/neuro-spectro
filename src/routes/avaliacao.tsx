@@ -317,6 +317,7 @@ function Avaliacao() {
             return <div key={d.id} className={`h-1 flex-1 rounded-full transition-colors ${done === qs.length ? "bg-primary" : done > 0 ? "bg-spec-violet/50" : "bg-border"}`} />;
           })}
         </div>
+        {leadError && <p className="mt-3 text-center text-xs font-medium text-destructive" role="status">{leadError}</p>}
       </header>
 
       <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-5 py-10">
