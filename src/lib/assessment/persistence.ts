@@ -3,8 +3,7 @@ import type { Dimension, Question } from "@/lib/assessment/questions";
 import { generateAssessmentAnalysis } from "@/lib/assessment/analysis";
 
 export async function persistCompletedAssessment(args: {
-  session: { answers: Record<string, number>; startedAt: string; finishedAt?: string };
-  leadEmail?: string;
+  session: { answers: Record<string, number>; startedAt: string; finishedAt?: string; persistenceId: string };
   assessmentId: string;
   assessmentVersion: string;
   questions: Question[];
@@ -27,16 +26,19 @@ export async function persistCompletedAssessment(args: {
 
   const { data: testSession, error: sessionError } = await supabase
     .from("sessoes_teste")
-    .insert({
-      user_id: user.id,
-      assessment_id: args.assessmentId,
-      assessment_version: args.assessmentVersion,
-      started_at: args.session.startedAt,
-      finished_at: args.session.finishedAt,
-      status: "completed",
-      lead_email: args.leadEmail?.trim().toLowerCase() || null,
-      is_admin_test: args.isAdminTest ?? false,
-    })
+    .upsert(
+      {
+        id: args.session.persistenceId,
+        user_id: user.id,
+        assessment_id: args.assessmentId,
+        assessment_version: args.assessmentVersion,
+        started_at: args.session.startedAt,
+        finished_at: args.session.finishedAt,
+        status: "completed",
+        is_admin_test: args.isAdminTest ?? false,
+      },
+      { onConflict: "id" },
+    )
     .select("id")
     .single();
 
@@ -52,7 +54,13 @@ export async function persistCompletedAssessment(args: {
       value: args.session.answers[q.question_id],
     }));
 
-  const { error: answersError } = await supabase.from("respostas").insert(responseRows);
+  if (responseRows.length === 0) {
+    throw new Error("A avaliação não contém respostas para salvar.");
+  }
+
+  const { error: answersError } = await supabase
+    .from("respostas")
+    .upsert(responseRows, { onConflict: "sessao_id,question_id" });
   if (answersError) throw answersError;
 
   const totalRaw = args.scores.reduce((sum, item) => sum + item.raw, 0);
@@ -64,13 +72,12 @@ export async function persistCompletedAssessment(args: {
     scores: args.scores,
   });
 
-  const { error: resultError } = await supabase.from("resultados").insert({
+  const { error: resultError } = await supabase.from("resultados").upsert({
     sessao_id: testSession.id,
     user_id: user.id,
     total_raw: totalRaw,
     max_raw: maxRaw,
     analysis,
-    lead_email: args.leadEmail?.trim().toLowerCase() || null,
     is_admin_test: args.isAdminTest ?? false,
     scores: args.scores.map((item) => ({
       id: item.dimension.id,
@@ -80,7 +87,7 @@ export async function persistCompletedAssessment(args: {
       answered: item.answered,
       total: item.total,
     })),
-  });
+  }, { onConflict: "sessao_id" });
 
   if (resultError) throw resultError;
   return testSession.id as string;

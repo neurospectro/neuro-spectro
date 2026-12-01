@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Eye, EyeOff, Mail, LockKeyhole, ShieldCheck, ArrowLeft, LogOut } from "lucide-react";
+import { continueWithGoogle, getGoogleAuthErrorMessage } from "@/lib/auth/google";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 
 export const Route = createFileRoute("/login")({
@@ -29,10 +30,39 @@ function LoginPage() {
         await navigate({ to: "/admin", replace: true });
         return;
       }
+
+      // OAuth callbacks must obey the same purchase gate as password login.
+      const { data: access } = await supabase.rpc("has_paid_access");
+      if (!access) {
+        await supabase.auth.signOut();
+        setMessage("Sua conta ainda não possui uma compra confirmada. O acesso é liberado após o pagamento.");
+        return;
+      }
+
       setLoggedIn(true);
       setLoggedEmail(data.session.user.email ?? null);
     })();
-  }, []);
+  }, [navigate]);
+
+
+  async function handleGoogleSignIn() {
+    if (!supabase) return;
+    setLoading(true);
+    setMessage("");
+    try {
+      const result = await continueWithGoogle(`${window.location.origin}/login`);
+      if (result === "already-linked") {
+        const { data: access } = await supabase.rpc("has_paid_access");
+        if (access) await navigate({ to: "/dashboard", replace: true });
+        else setMessage("Esta conta Google já está conectada. O acesso à área do cliente é liberado após a confirmação de uma compra.");
+      }
+    } catch (error) {
+      console.error("GOOGLE_AUTH_FAILED", error);
+      setMessage(getGoogleAuthErrorMessage(error));
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function handlePasswordSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -147,7 +177,21 @@ function LoginPage() {
                 </div>
               ) : (
                 <>
-                  <form onSubmit={handlePasswordSubmit} className="mt-7 space-y-5">
+                  <button
+                    type="button"
+                    onClick={() => void handleGoogleSignIn()}
+                    disabled={loading}
+                    className="mt-7 flex h-13 w-full items-center justify-center gap-3 rounded-xl border border-[#d4e0e6] bg-white px-6 font-semibold text-[#263447] shadow-sm transition hover:border-[#aabac5] hover:bg-[#f8fafb] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <span aria-hidden="true" className="text-lg font-bold">G</span>
+                    {loading ? "Conectando..." : "Continuar com Google"}
+                  </button>
+                  <div className="mt-5 flex items-center gap-3 text-xs text-[#8a98a7]">
+                    <span className="h-px flex-1 bg-[#e7edf1]" />
+                    <span>ou entre com e-mail</span>
+                    <span className="h-px flex-1 bg-[#e7edf1]" />
+                  </div>
+                  <form onSubmit={handlePasswordSubmit} className="mt-5 space-y-5">
                       <label className="block">
                         <span className="text-sm font-semibold text-[#263447]">E-mail</span>
                         <div className="relative mt-2">

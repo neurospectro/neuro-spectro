@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, RotateCcw, Users, FileText, Clock, Zap, Mail } from "lucide-react";
 import { ASSESSMENT, DIMENSIONS, SCALE, getVisibleQuestions, scoreByDimension } from "@/lib/assessment/questions";
 import { persistCompletedAssessment } from "@/lib/assessment/persistence";
@@ -23,7 +23,7 @@ export const Route = createFileRoute("/avaliacao")({
 
 const KEY = `ns-session-${ASSESSMENT.assessment_id}-${ASSESSMENT.version}`;
 const ADMIN_KEY = `ns-admin-session-${ASSESSMENT.assessment_id}-${ASSESSMENT.version}`;
-type Session = { answers: Record<string, number>; index: number; startedAt: string; finishedAt?: string | undefined };
+type Session = { answers: Record<string, number>; index: number; startedAt: string; finishedAt?: string | undefined; persistenceId?: string };
 
 function Avaliacao() {
   const questions = useMemo(() => getVisibleQuestions(), []);
@@ -33,9 +33,13 @@ function Avaliacao() {
   const [leadEmail, setLeadEmail] = useState("");
   const [marketingConsent, setMarketingConsent] = useState(false);
   const [leadError, setLeadError] = useState("");
+  const [leadSaved, setLeadSaved] = useState(false);
   const [leadSaving, setLeadSaving] = useState(false);
   const [isAdminSimulation, setIsAdminSimulation] = useState(false);
   const [adminChecked, setAdminChecked] = useState(false);
+  const [persistenceStatus, setPersistenceStatus] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  const [persistenceMessage, setPersistenceMessage] = useState("");
+  const persistencePromise = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -82,45 +86,100 @@ function Avaliacao() {
 
   useEffect(() => {
     if (session && adminChecked) localStorage.setItem(isAdminSimulation ? ADMIN_KEY : KEY, JSON.stringify(session));
-  }, [session]);
+  }, [session, adminChecked, isAdminSimulation]);
+
+  const saveCompletedSession = useCallback((completed: Session): Promise<void> => {
+    if (persistencePromise.current) return persistencePromise.current;
+
+    const persistenceId = completed.persistenceId ?? crypto.randomUUID();
+    const normalized = { ...completed, persistenceId };
+    setSession(normalized);
+    setPersistenceStatus("saving");
+    setPersistenceMessage("");
+
+    const task = (async () => {
+      try {
+        const savedSessionId = await persistCompletedAssessment({
+          session: {
+            answers: normalized.answers,
+            startedAt: normalized.startedAt,
+            finishedAt: normalized.finishedAt,
+            persistenceId,
+          },
+          assessmentId: ASSESSMENT.assessment_id,
+          assessmentVersion: ASSESSMENT.version,
+          questions,
+          scores: scoreByDimension(normalized.answers),
+          isAdminTest: isAdminSimulation,
+        });
+
+        if (!savedSessionId) {
+          throw new Error("O serviço de armazenamento não confirmou a gravação.");
+        }
+        setPersistenceStatus("saved");
+      } catch (error) {
+        console.error("ASSESSMENT_PERSIST_FAILED", error);
+        setPersistenceStatus("failed");
+        setPersistenceMessage(
+          "Não foi possível confirmar o salvamento da avaliação. Tente novamente antes de seguir para o pagamento; assim mantemos o resultado vinculado à sua compra.",
+        );
+        try {
+          localStorage.setItem(
+            "ns-persist-failed",
+            JSON.stringify({ at: new Date().toISOString(), message: String(error instanceof Error ? error.message : error) }),
+          );
+        } catch {
+          /* storage unavailable */
+        }
+      } finally {
+        persistencePromise.current = null;
+      }
+    })();
+
+    persistencePromise.current = task;
+    return task;
+  }, [isAdminSimulation, questions]);
+
+  useEffect(() => {
+    if (!started || !session?.finishedAt || persistenceStatus !== "idle") return;
+    void saveCompletedSession(session);
+  }, [started, session, persistenceStatus, saveCompletedSession]);
 
   const begin = async (fresh: boolean) => {
     setLeadError("");
     const email = leadEmail.trim().toLowerCase();
 
-    if (!isAdminSimulation && (!email || !/^\S+@\S+\.\S+$/.test(email))) {
-      setLeadError("Digite um e-mail válido para continuar.");
+    if (!isAdminSimulation && email && !/^\S+@\S+\.\S+$/.test(email)) {
+      setLeadError("Digite um e-mail válido ou deixe o campo em branco.");
       return;
     }
 
-    if (!supabase) {
-      setLeadError("Não foi possível conectar agora. Tente novamente.");
-      return;
-    }
-
-    setLeadSaving(true);
-    try {
-      if (!isAdminSimulation) {
+    // O e-mail é opcional. Só registramos em marketing_leads quando há
+    // consentimento explícito para receber comunicações.
+    if (!isAdminSimulation && email && marketingConsent && supabase) {
+      setLeadSaving(true);
+      try {
         const { error } = await supabase.from("marketing_leads").insert({
           email,
-          marketing_consent: marketingConsent,
+          marketing_consent: true,
           source: "assessment",
         });
-
-        // E-mail já cadastrado é uma entrada válida: não bloqueie o início da avaliação.
+        // Um e-mail já cadastrado também é considerado sucesso.
         if (error && error.code !== "23505") throw error;
+        setLeadSaved(true);
+      } catch (error) {
+        console.error("MARKETING_LEAD_SAVE_FAILED", error);
+        setLeadError("Não foi possível registrar o e-mail agora. Você pode continuar a avaliação normalmente.");
+      } finally {
+        setLeadSaving(false);
       }
-
-      if (fresh || !session) {
-        setSession({ answers: {}, index: 0, startedAt: new Date().toISOString() });
-      }
-      setStarted(true);
-    } catch (error) {
-      console.error("MARKETING_LEAD_SAVE_FAILED", error);
-      setLeadError("Não foi possível salvar seu e-mail. Tente novamente.");
-    } finally {
-      setLeadSaving(false);
     }
+
+    // A avaliação nunca fica bloqueada por cadastro ou falha de marketing.
+    if (fresh || !session) {
+      setSession({ answers: {}, index: 0, startedAt: new Date().toISOString() });
+    }
+    setStarted(true);
   };
 
   if (!adminChecked) {
@@ -182,12 +241,16 @@ function Avaliacao() {
         <p className="mx-auto mt-6 max-w-md rounded-2xl bg-secondary p-4 text-sm text-secondary-foreground">
           Esta é uma autoavaliação informativa e de autoconhecimento. Não é um diagnóstico e não substitui a avaliação de um profissional de saúde.
         </p>
+        <div className="mx-auto mt-7 max-w-md rounded-2xl border border-primary/20 bg-primary/5 p-4 text-center text-sm text-muted-foreground">
+          Você pode começar sem criar conta ou informar seu e-mail. Ao final, terá a opção de desbloquear seu relatório.
+        </div>
+
         <div className="mx-auto mt-7 max-w-md rounded-3xl border border-border bg-card p-5 text-left shadow-soft">
           <div className="flex gap-3">
             <Mail className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
             <div>
-              <p className="font-semibold text-ink">Antes de descobrir mais sobre você, deixe seu e-mail</p>
-              <p className="mt-1 text-sm leading-5 text-muted-foreground">Queremos conseguir encontrar você depois desta experiência — para enviar seu resultado e, se você quiser, continuar essa jornada com conteúdos da NeuroSpectro.</p>
+              <p className="font-semibold text-ink">Quer receber novidades da NeuroSpectro?</p>
+              <p className="mt-1 text-sm leading-5 text-muted-foreground">Deixe seu e-mail se desejar. O preenchimento é opcional e não impede o início da avaliação.</p>
             </div>
           </div>
           <input
@@ -196,20 +259,23 @@ function Avaliacao() {
             inputMode="email"
             autoComplete="email"
             value={leadEmail}
-            onChange={(event) => { setLeadEmail(event.target.value); setLeadError(""); }}
-            placeholder="seu@email.com"
+            onChange={(event) => { setLeadEmail(event.target.value); setLeadError(""); setLeadSaved(false); }}
+            placeholder="seu@email.com (opcional)"
+            aria-label="E-mail opcional"
             className="mt-4 w-full rounded-xl border border-border bg-background px-4 py-3 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/15"
           />
           <label className="mt-3 flex cursor-pointer gap-3 text-sm text-muted-foreground">
             <input
               type="checkbox"
               checked={marketingConsent}
-              onChange={(event) => { setMarketingConsent(event.target.checked); setLeadError(""); }}
+              onChange={(event) => { setMarketingConsent(event.target.checked); setLeadError(""); setLeadSaved(false); }}
               className="mt-0.5 h-4 w-4 accent-primary"
             />
-            <span>Quero também receber conteúdos, novidades e ofertas da NeuroSpectro. Posso cancelar quando quiser.</span>
+            <span>Autorizo receber conteúdos, novidades e ofertas da NeuroSpectro. Posso cancelar quando quiser.</span>
           </label>
+          <p className="mt-2 text-xs leading-5 text-muted-foreground">O e-mail só será registrado para comunicações quando você marcar essa autorização.</p>
           {leadError && <p className="mt-3 text-xs font-medium text-destructive">{leadError}</p>}
+          {leadSaved && <p className="mt-3 text-xs font-medium text-primary">E-mail registrado. Você já pode iniciar.</p>}
         </div>
 
         <div className="mt-8 flex flex-col items-center gap-3">
@@ -224,7 +290,7 @@ function Avaliacao() {
             </>
           ) : (
             <button onClick={() => void begin(true)} disabled={leadSaving} className="rounded-full bg-primary px-8 py-3 font-medium text-primary-foreground shadow-soft">
-              Quero descobrir mais
+              {leadSaving ? "Registrando..." : "Quero descobrir mais"}
             </button>
           )}
         </div>
@@ -237,7 +303,14 @@ function Avaliacao() {
       <Done
         session={session}
         isAdminSimulation={isAdminSimulation}
-        onReview={() => setSession({ ...session, finishedAt: undefined, index: 0 })}
+        persistenceStatus={persistenceStatus}
+        persistenceMessage={persistenceMessage}
+        onRetryPersistence={() => void saveCompletedSession(session)}
+        onReview={() => {
+          setPersistenceStatus("idle");
+          setPersistenceMessage("");
+          setSession({ ...session, finishedAt: undefined, index: 0 });
+        }}
       />
     );
   }
@@ -274,25 +347,9 @@ function Avaliacao() {
   };
   const finish = () => {
     const finishedAt = new Date().toISOString();
-    const completed = { ...session, finishedAt };
-    setSession(completed);
-    void persistCompletedAssessment({
-      session: completed,
-      leadEmail,
-      assessmentId: ASSESSMENT.assessment_id,
-      assessmentVersion: ASSESSMENT.version,
-      questions,
-      scores: scoreByDimension(completed.answers),
-      isAdminTest: isAdminSimulation,
-    }).catch((error) => {
-      // Local session stays the source for the anonymous flow; record the failure so it is detectable.
-      console.error("ASSESSMENT_PERSIST_FAILED", error);
-      try {
-        localStorage.setItem("ns-persist-failed", JSON.stringify({ at: new Date().toISOString(), message: String(error?.message ?? error) }));
-      } catch {
-        /* storage unavailable */
-      }
-    });
+    setSession({ ...session, finishedAt, persistenceId: session.persistenceId ?? crypto.randomUUID() });
+    setPersistenceStatus("idle");
+    setPersistenceMessage("");
   };
 
   return (
@@ -312,6 +369,7 @@ function Avaliacao() {
             return <div key={d.id} className={`h-1 flex-1 rounded-full transition-colors ${done === qs.length ? "bg-primary" : done > 0 ? "bg-spec-violet/50" : "bg-border"}`} />;
           })}
         </div>
+        {leadError && <p className="mt-3 text-center text-xs font-medium text-destructive" role="status">{leadError}</p>}
       </header>
 
       <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-5 py-10">
@@ -358,7 +416,21 @@ function Avaliacao() {
   );
 }
 
-function Done({ session, isAdminSimulation = false, onReview }: { session: Session; isAdminSimulation?: boolean; onReview: () => void }) {
+function Done({
+  session,
+  isAdminSimulation = false,
+  persistenceStatus = "idle",
+  persistenceMessage = "",
+  onRetryPersistence,
+  onReview,
+}: {
+  session: Session;
+  isAdminSimulation?: boolean;
+  persistenceStatus?: "idle" | "saving" | "saved" | "failed";
+  persistenceMessage?: string;
+  onRetryPersistence?: () => void;
+  onReview: () => void;
+}) {
   const scores = scoreByDimension(session.answers);
   const mins = Math.max(1, Math.round((new Date(session.finishedAt!).getTime() - new Date(session.startedAt).getTime()) / 60000));
   return (
@@ -379,8 +451,30 @@ function Done({ session, isAdminSimulation = false, onReview }: { session: Sessi
 
       {isAdminSimulation ? (
         <AdminFullReport scores={scores} session={session} />
-      ) : (
+      ) : persistenceStatus === "saved" ? (
         <ReportOffer session={session} />
+      ) : (
+        <div className="mx-auto mt-7 max-w-md rounded-2xl border border-border bg-card p-5 text-left">
+          <p className="font-semibold text-ink">
+            {persistenceStatus === "saving" || persistenceStatus === "idle"
+              ? "Salvando sua avaliação"
+              : "Precisamos confirmar o salvamento"}
+          </p>
+          <p className="mt-2 text-sm leading-6 text-muted-foreground">
+            {persistenceStatus === "failed"
+              ? persistenceMessage || "Não foi possível salvar sua avaliação. Tente novamente."
+              : "Estamos registrando suas respostas para manter o relatório vinculado à mesma sessão usada no pagamento."}
+          </p>
+          {persistenceStatus === "failed" && onRetryPersistence && (
+            <button
+              type="button"
+              onClick={onRetryPersistence}
+              className="mt-4 w-full rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground"
+            >
+              Tentar salvar novamente
+            </button>
+          )}
+        </div>
       )}
 
       <button onClick={onReview} className="mt-6 rounded-full border border-border px-6 py-3 text-sm font-medium hover:bg-secondary">Revisar respostas</button>
