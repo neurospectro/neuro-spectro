@@ -158,12 +158,12 @@ function Avaliacao() {
               <button onClick={() => void begin(false)}  className="rounded-full bg-primary px-8 py-3 font-medium text-primary-foreground shadow-soft">
                 Continuar minha jornada ({count}/{questions.length})
               </button>
-              <button onClick={() => void begin(true)} disabled={leadSaving} className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
+              <button onClick={() => void begin(true)} className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
                 <RotateCcw className="h-4 w-4" /> Recomeçar do zero
               </button>
             </>
           ) : (
-            <button onClick={() => void begin(true)} disabled={leadSaving} className="rounded-full bg-primary px-8 py-3 font-medium text-primary-foreground shadow-soft">
+            <button onClick={() => void begin(true)} className="rounded-full bg-primary px-8 py-3 font-medium text-primary-foreground shadow-soft">
               Quero descobrir mais
             </button>
           )}
