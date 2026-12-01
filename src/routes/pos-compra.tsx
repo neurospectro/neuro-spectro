@@ -2,7 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { ArrowLeft, CheckCircle2, MailCheck } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { continueWithGoogle } from "@/lib/auth/google";
+import { continueWithGoogle, getGoogleAuthErrorMessage } from "@/lib/auth/google";
 
 export const Route = createFileRoute("/pos-compra")({
   head: () => ({ meta: [{ name: "robots", content: "noindex,nofollow,noarchive" }] }), component: PostPurchasePage });
@@ -36,7 +36,7 @@ function PostPurchasePage() {
       }
     } catch (error) {
       console.error("POST_PURCHASE_GOOGLE_AUTH_FAILED", error);
-      setGoogleMessage("Não foi possível conectar sua conta Google. Tente novamente ou acesse pelo login.");
+      setGoogleMessage(getGoogleAuthErrorMessage(error));
     } finally {
       setGoogleLoading(false);
     }
