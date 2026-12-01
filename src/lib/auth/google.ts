@@ -26,3 +26,21 @@ export async function continueWithGoogle(redirectTo: string): Promise<"redirecti
   if (result.error) throw result.error;
   return "redirecting";
 }
+
+/**
+ * Do not silently switch an anonymous checkout session to an existing
+ * Google account: Supabase cannot link an identity that already belongs
+ * to a different user. A secure order/session-claim flow is required.
+ */
+export function getGoogleAuthErrorMessage(error: unknown): string {
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code?: unknown }).code ?? "")
+      : "";
+
+  if (code === "identity_already_exists") {
+    return "Esta conta Google já está vinculada a outro cadastro. Sua avaliação e compra continuam nesta sessão. Não saia dela; será necessário recuperar o acesso sem separar seus dados.";
+  }
+
+  return "Não foi possível continuar com o Google. Verifique se o provedor está habilitado e tente novamente.";
+}
