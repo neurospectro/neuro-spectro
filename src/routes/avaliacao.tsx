@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, RotateCcw, Users, FileText, Clock, Zap, Mail } from "lucide-react";
 import { ASSESSMENT, DIMENSIONS, SCALE, getVisibleQuestions, scoreByDimension } from "@/lib/assessment/questions";
 import { persistCompletedAssessment } from "@/lib/assessment/persistence";
@@ -88,7 +88,7 @@ function Avaliacao() {
     if (session && adminChecked) localStorage.setItem(isAdminSimulation ? ADMIN_KEY : KEY, JSON.stringify(session));
   }, [session]);
 
-  const saveCompletedSession = (completed: Session): Promise<void> => {
+  const saveCompletedSession = useCallback((completed: Session): Promise<void> => {
     if (persistencePromise.current) return persistencePromise.current;
 
     const persistenceId = completed.persistenceId ?? crypto.randomUUID();
@@ -138,12 +138,12 @@ function Avaliacao() {
 
     persistencePromise.current = task;
     return task;
-  };
+  }, [isAdminSimulation, questions]);
 
   useEffect(() => {
     if (!started || !session?.finishedAt || persistenceStatus !== "idle") return;
     void saveCompletedSession(session);
-  }, [started, session?.finishedAt, session?.persistenceId, persistenceStatus]);
+  }, [started, session?.finishedAt, session?.persistenceId, persistenceStatus, saveCompletedSession]);
 
   const begin = async (fresh: boolean) => {
     setLeadError("");
