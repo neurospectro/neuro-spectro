@@ -451,30 +451,13 @@ function Done({
 
       {isAdminSimulation ? (
         <AdminFullReport scores={scores} session={session} />
-      ) : persistenceStatus === "saved" ? (
-        <ReportOffer session={session} />
       ) : (
-        <div className="mx-auto mt-7 max-w-md rounded-2xl border border-border bg-card p-5 text-left">
-          <p className="font-semibold text-ink">
-            {persistenceStatus === "saving" || persistenceStatus === "idle"
-              ? "Salvando sua avaliação"
-              : "Precisamos confirmar o salvamento"}
-          </p>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            {persistenceStatus === "failed"
-              ? persistenceMessage || "Não foi possível salvar sua avaliação. Tente novamente."
-              : "Estamos registrando suas respostas para manter o relatório vinculado à mesma sessão usada no pagamento."}
-          </p>
-          {persistenceStatus === "failed" && onRetryPersistence && (
-            <button
-              type="button"
-              onClick={onRetryPersistence}
-              className="mt-4 w-full rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground"
-            >
-              Tentar salvar novamente
-            </button>
-          )}
-        </div>
+        <ReportOffer
+          session={session}
+          persistenceStatus={persistenceStatus}
+          persistenceMessage={persistenceMessage}
+          onRetryPersistence={onRetryPersistence}
+        />
       )}
 
       <button onClick={onReview} className="mt-6 rounded-full border border-border px-6 py-3 text-sm font-medium hover:bg-secondary">Revisar respostas</button>
@@ -564,18 +547,26 @@ function AdminFullReport({ scores, session }: { scores: ReturnType<typeof scoreB
   );
 }
 
-function ReportOffer({ session }: { session: Session }) {
+function ReportOffer({
+  session,
+  persistenceStatus,
+  persistenceMessage,
+  onRetryPersistence,
+}: {
+  session: Session;
+  persistenceStatus: "idle" | "saving" | "saved" | "failed";
+  persistenceMessage: string;
+  onRetryPersistence?: () => void;
+}) {
   const offer = getOffer("report-full-2490");
   const ends = new Date(session.finishedAt!).getTime() + 7 * 60 * 1000;
   const [remaining, setRemaining] = useState(Math.max(0, ends - Date.now()));
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
 
   useEffect(() => {
     const timer = window.setInterval(() => setRemaining(Math.max(0, ends - Date.now())), 1000);
-    const popupTimer = window.setTimeout(() => setOpen(true), 1400);
     return () => {
       window.clearInterval(timer);
-      window.clearTimeout(popupTimer);
     };
   }, [ends]);
 
@@ -615,12 +606,29 @@ function ReportOffer({ session }: { session: Session }) {
         <p className="mt-3 text-center text-xs text-muted-foreground">Pagamento único · acesso por tempo indeterminado.</p>
       </div>
 
-      {open && !expired && offer && <OfferCheckoutModal offer={offer} />}
+      {open && !expired && offer && (
+        <OfferCheckoutModal
+          offer={offer}
+          persistenceStatus={persistenceStatus}
+          persistenceMessage={persistenceMessage}
+          onRetryPersistence={onRetryPersistence}
+        />
+      )}
     </>
   );
 }
 
-function OfferCheckoutModal({ offer }: { offer: ReturnType<typeof getOffer> }) {
+function OfferCheckoutModal({
+  offer,
+  persistenceStatus,
+  persistenceMessage,
+  onRetryPersistence,
+}: {
+  offer: ReturnType<typeof getOffer>;
+  persistenceStatus: "idle" | "saving" | "saved" | "failed";
+  persistenceMessage: string;
+  onRetryPersistence?: () => void;
+}) {
   if (!offer) return null;
 
   return (
@@ -656,14 +664,36 @@ function OfferCheckoutModal({ offer }: { offer: ReturnType<typeof getOffer> }) {
             ))}
           </div>
 
-          <Link
-            to="/checkout/$offerId"
-            params={{ offerId: offer.id }}
-            className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-red-600 px-6 py-4 text-base font-black uppercase tracking-wide text-white shadow-[0_10px_28px_rgba(220,38,38,0.32)] transition-transform hover:bg-red-500 active:scale-[0.99]"
-          >
-            <Zap className="h-5 w-5" aria-hidden="true" />
-            LIBERAR AGORA
-          </Link>
+          {persistenceStatus === "saved" ? (
+            <Link
+              to="/checkout/$offerId"
+              params={{ offerId: offer.id }}
+              className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-red-600 px-6 py-4 text-base font-black uppercase tracking-wide text-white shadow-[0_10px_28px_rgba(220,38,38,0.32)] transition-transform hover:bg-red-500 active:scale-[0.99]"
+            >
+              <Zap className="h-5 w-5" aria-hidden="true" />
+              LIBERAR AGORA
+            </Link>
+          ) : (
+            <div className="mt-5 rounded-2xl border border-red-200 bg-red-50 p-4 text-center">
+              <p className="text-sm font-bold text-red-800">
+                {persistenceStatus === "failed" ? "Não foi possível confirmar o salvamento" : "Preparando seu relatório..."}
+              </p>
+              <p className="mt-1 text-xs leading-5 text-red-700">
+                {persistenceStatus === "failed"
+                  ? persistenceMessage || "Tente novamente para liberar o pagamento com segurança."
+                  : "Estamos vinculando suas respostas à sessão. Esta etapa costuma levar apenas alguns instantes."}
+              </p>
+              {persistenceStatus === "failed" && onRetryPersistence && (
+                <button
+                  type="button"
+                  onClick={onRetryPersistence}
+                  className="mt-3 w-full rounded-xl bg-red-600 px-4 py-3 text-sm font-bold text-white"
+                >
+                  Tentar salvar novamente
+                </button>
+              )}
+            </div>
+          )}
 
           <p className="mt-3 text-center text-xs leading-5 text-muted-foreground">
             Você será levado à página de pagamento seguro do Mercado Pago. Pagamento único · acesso por tempo indeterminado.
